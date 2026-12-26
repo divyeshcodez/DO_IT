@@ -1,0 +1,11 @@
+node_modules
+functions/node_modules
+functions/lib
+dist
+.output
+.wxt
+.env
+.env.local
+secrets.toml
+*.local
+.DS_Store
