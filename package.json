@@ -2,17 +2,17 @@
   "name": "doit-pwa",
   "private": true,
   "version": "3.0.0",
-  "description": "DOIT — Make promises. Keep them. Cross-platform Progressive Web App powered by Firebase & Sarvam AI.",
+  "description": "DOIT — Make promises. Keep them. Cross-platform PWA hosted on Vercel with Firebase storage & Sarvam AI.",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
-    "functions:build": "npm --prefix functions run build"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "firebase": "^11.6.0",
+    "firebase-admin": "^13.2.0",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",

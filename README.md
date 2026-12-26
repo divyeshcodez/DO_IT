@@ -1,86 +1,47 @@
-# DOIT — Cross-Platform Accountability PWA (Firebase + Sarvam AI)
+# DOIT — Cross-Platform Accountability PWA (Free-Tier Architecture)
 
 > **Make promises. Keep them.**
->
-> *"DOIT doesn't just remind you what to do. It holds you accountable for doing it."*
 
-DOIT is a **single responsive Progressive Web App (PWA)** for Windows, Android, iPhone, and tablets, powered by **Firebase** (Auth, Cloud Firestore, Cloud Functions v2, Cloud Storage, Cloud Messaging) and **Sarvam AI (`sarvam-105b`)**.
-
----
-
-## Architecture
-
-- **Frontend PWA**: React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + `vite-plugin-pwa` (`injectManifest`).
-- **Authentication**: Firebase Authentication (Email/Password).
-- **Database**: Cloud Firestore (`users/{uid}/goals`, `users/{uid}/commitments`, `users/{uid}/evidence`, `users/{uid}/fcmTokens`, `users/{uid}/reminderJobs`, and server-only `aiPlannerLogs`).
-- **Security Rules**: [firestore.rules](firestore.rules) enforces strict ownership, requires new commitments to start with `status == 'pending'`, and blocks all client writes to `aiPlannerLogs`. [storage.rules](storage.rules) restricts evidence uploads to `evidence/{uid}/*` (`image/*`, max 5 MB).
-- **Cloud Functions (2nd Gen, `asia-south1`)** in [`functions/src/index.ts`](functions/src/index.ts):
-  - `sarvamPlan` (`onCall`): Calls `POST https://api.sarvam.ai/v2/chat/completions` (`sarvam-105b`) using Firebase Secret Manager (`SARVAM_API_KEY`), requires Firebase Auth, enforces `AI_DAILY_REQUEST_LIMIT` (`25/day/user`), validates structured JSON output, and logs metadata only.
-  - `dispatchReminders` (`onSchedule`): Runs every minute to send due `reminderJobs` via Firebase Cloud Messaging (FCM) and deactivate unregistered tokens.
-  - `snoozeReminder` (`onCall`): Authenticated snooze helper.
+## Zero-Cost Architecture ($0 Free Tiers)
+- **Hosting & Serverless APIs**: **Vercel Hobby** (`dist/` PWA + `/api/sarvam-plan` + `/api/verify-evidence`).
+- **Auth & Permanent Database**: **Firebase Spark** (Firebase Authentication + Cloud Firestore).
+  - Persists accounts, goals, schedules, commitments, completion history, preferences, streaks, and AI verification feedback.
+  - **NO Firebase Cloud Storage** (avoids requiring the Blaze plan).
+  - **NO Base64 images in Firestore** (enforced in [`firestore.rules`](firestore.rules)).
+- **Text Planning AI**: **Sarvam AI (`sarvam-105b`)** via `POST /api/sarvam-plan` (strictly server-side `SARVAM_API_KEY`).
+- **Ephemeral Image Verification**: `POST /api/verify-evidence` accepts compressed images (`<= 900 KB` client-side, `<= 1 MB` server-side), validates MIME & magic bytes, calls **Gemini Vision (`gemini-2.5-flash`)** when `GEMINI_API_KEY` is configured *(never pretends text-only `sarvam-105b` analyzes images)*, **discards the image buffer in `finally`**, and saves only the structured feedback & status (`awaiting_verification` / `rejected`) in Firestore.
 
 ---
 
-## 1. Run Locally
+## Vercel Environment Variables
 
+**Public frontend (also in `.env.local` locally):**
+- `VITE_FIREBASE_API_KEY`
+- `VITE_FIREBASE_AUTH_DOMAIN`
+- `VITE_FIREBASE_PROJECT_ID`
+- `VITE_FIREBASE_MESSAGING_SENDER_ID`
+- `VITE_FIREBASE_APP_ID`
+- `VITE_FIREBASE_VAPID_KEY` *(optional, for FCM)*
+
+**Server-only in Vercel Project Settings → Environment Variables (NO `VITE_` prefix!):**
+- `SARVAM_API_KEY` *(Sarvam 105B planning)*
+- `AI_DAILY_REQUEST_LIMIT=25`
+- `GEMINI_API_KEY` *(optional — free-tier vision model for ephemeral image verification)*
+- `VISION_DAILY_REQUEST_LIMIT=15`
+- `FIREBASE_PROJECT_ID=doit-cd535`
+- `FIREBASE_SERVICE_ACCOUNT_JSON` *(optional — for Firestore `aiPlannerLogs` metadata & persistent cross-instance rate limits)*
+
+---
+
+## Commands
 ```bash
 npm install
-cp .env.example .env.local   # Fill in your Firebase public web app config
-npm run dev                  # http://localhost:5173
+npm run typecheck
+npm run build
+npx firebase-tools deploy --only firestore:rules,firestore:indexes
 ```
 
-Build Cloud Functions:
-```bash
-npm --prefix functions install
-npm run functions:build
-```
-
-Run Firebase Emulators locally:
-```bash
-npx firebase-tools emulators:start
-```
-
----
-
-## 2. Configure Firebase & Deploy
-
-1. Create a Firebase project (Blaze plan required for Cloud Functions outbound network access to Sarvam AI & scheduled functions).
-2. Enable **Authentication → Email/Password**, **Cloud Firestore**, **Cloud Storage**, and **Cloud Messaging**.
-3. Copy your Web App config into `.env.local` (and your hosting provider's env vars):
-   - `VITE_FIREBASE_API_KEY`
-   - `VITE_FIREBASE_AUTH_DOMAIN`
-   - `VITE_FIREBASE_PROJECT_ID`
-   - `VITE_FIREBASE_STORAGE_BUCKET`
-   - `VITE_FIREBASE_MESSAGING_SENDER_ID`
-   - `VITE_FIREBASE_APP_ID`
-   - `VITE_FIREBASE_VAPID_KEY` (Project Settings → Cloud Messaging → Web Push certificates)
-4. Update `.firebaserc` with your actual Firebase Project ID.
-5. Set `SARVAM_API_KEY` securely in **Firebase Secret Manager** (never in frontend code):
-   ```bash
-   npx firebase-tools login
-   npx firebase-tools functions:secrets:set SARVAM_API_KEY
-   ```
-6. Deploy rules, indexes, functions, and optional hosting:
-   ```bash
-   npx firebase-tools deploy --only firestore:rules,firestore:indexes,storage
-   npx firebase-tools deploy --only functions
-   npm run build
-   npx firebase-tools deploy --only hosting
-   ```
-
----
-
-## 3. Install as a PWA
-
-- **Android (Chrome)**: Open your deployed HTTPS URL → tap **`Install DOIT`** or `⋮ → Install app`.
-- **iPhone / iPad (Safari)**: Open in Safari → **Share → Add to Home Screen** (required on iOS 16.4+ before enabling FCM push notifications).
-- **Windows (Chrome / Edge)**: Click **`Install DOIT`** or the address-bar install icon.
-
----
-
-## 4. Test Live Sarvam AI
-
-Once deployed with `SARVAM_API_KEY` set:
-1. Open DOIT and sign in under **Settings → Account**.
-2. Go to **Today** and enter one or more goals (e.g., `"Drink water every 30 minutes from 9 AM to 9 PM"`, `"Study Java for 2 hours after college"`, `"Exercise at 6 PM for 30 minutes"`, or a Hindi/Hinglish goal).
-3. Click **`Build My Day`**, verify the `sarvam-105b` summary, conflicts, clarifications, and editable goals, then click **`Confirm & Save Plan`**.
+## Known Limitations
+- **Image verification**: Requires `GEMINI_API_KEY` on Vercel; without it, `/api/verify-evidence` honestly returns `503 vision_not_configured`, discards the image, and records metadata for manual review.
+- **No permanent photo gallery**: Uploaded evidence images are discarded immediately after verification to stay strictly on Firebase Spark (free tier).
+- **Rate limits without service account**: Without `FIREBASE_SERVICE_ACCOUNT_JSON`, Vercel uses a per-instance in-memory daily counter alongside Firestore client data sync.

@@ -336,7 +336,7 @@ export function SettingsPage({
         {pushMessage && <p className="text-xs text-[#C8FF3E]">{pushMessage}</p>}
 
         <p className="text-[11px] text-[#71717A] leading-relaxed">
-          <strong className="text-[#A1A1AA]">Honest architecture note:</strong> DOIT never pretends a browser tab or service worker runs continuously. Future reminders are queued in Firestore (<code className="text-[#A1A1AA]">reminderJobs</code>) and delivered via the scheduled <code className="text-[#A1A1AA]">dispatchReminders</code> Cloud Function using Firebase Cloud Messaging (FCM). On iOS, Safari requires adding DOIT to the Home Screen first (iOS 16.4+).
+          <strong className="text-[#A1A1AA]">Honest architecture note:</strong> DOIT never pretends a browser tab or service worker runs continuously. Future push delivery requires a server-side scheduler (e.g., Vercel Cron) dispatching Firebase Cloud Messaging (FCM) tokens stored in Firestore (<code className="text-[#A1A1AA]">fcmTokens</code>). On iOS, Safari requires adding DOIT to the Home Screen first (iOS 16.4+).
         </p>
       </section>
 

@@ -1,4 +1,10 @@
-import type { AccountabilityStatus, Commitment, EvidenceRecord, EvidenceType } from './types';
+import type {
+  AccountabilityStatus,
+  AiEvidenceFeedback,
+  Commitment,
+  EvidenceRecord,
+  EvidenceType,
+} from './types';
 
 function makeId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -64,8 +70,8 @@ export function createSelfConfirmationEvidence(
     submittedAt: nowIso,
     verifiedAt: nowIso,
     note: note.trim() || 'Self-confirmed by user.',
-    mediaDataUrl: null,
-    storagePath: null,
+    imageDiscarded: true,
+    aiFeedback: null,
     mediaMeta: null,
     reviewReason: 'Honest self-confirmation recorded (no external proof required).',
     reviewer: 'self',
@@ -108,8 +114,8 @@ export function createFocusTimerEvidence(
       (meetsPolicy
         ? 'Completed committed focus duration.'
         : `Submitted early (${Math.round(elapsedMs / 60000)}m of ${commitment.durationMinutes}m).`),
-    mediaDataUrl: null,
-    storagePath: null,
+    imageDiscarded: true,
+    aiFeedback: null,
     mediaMeta: { durationMs: elapsedMs },
     reviewReason: meetsPolicy
       ? 'Satisfied wall-clock focus timer policy (>= 90% of committed duration).'
@@ -132,18 +138,18 @@ export function createFocusTimerEvidence(
 
 /**
  * Photo/camera evidence NEVER auto-verifies completion on submission.
- * Always enters `awaiting_verification` until reviewed.
+ * Images are processed ephemerally and discarded — NEVER saved in Firestore or Cloud Storage.
  */
 export function createMediaEvidence(
   commitment: Commitment,
   type: Extract<EvidenceType, 'camera_photo' | 'uploaded_photo'>,
-  mediaDataUrl: string | null,
-  storagePath: string | null,
   note: string,
+  aiFeedback: AiEvidenceFeedback | null = null,
   meta: { name?: string; mimeType?: string; sizeBytes?: number } | null = null,
   nowIso: string = new Date().toISOString()
 ): { evidence: EvidenceRecord; updatedCommitment: Commitment } {
-  const isAiFuture = commitment.verificationMethod === 'ai_future';
+  const status: AccountabilityStatus =
+    aiFeedback?.outcome === 'rejected' ? 'rejected' : 'awaiting_verification';
 
   const evidence: EvidenceRecord = {
     id: makeId('ev'),
@@ -151,24 +157,24 @@ export function createMediaEvidence(
     goalId: commitment.goalId,
     goalTitle: commitment.title,
     type,
-    status: 'awaiting_verification',
+    status,
     submittedAt: nowIso,
     verifiedAt: null,
     note: note.trim(),
-    mediaDataUrl,
-    storagePath,
+    imageDiscarded: true,
+    aiFeedback,
     mediaMeta: meta,
-    reviewReason: isAiFuture
-      ? 'Future AI verification is not connected yet — queued for manual review.'
-      : 'Photo submitted. Awaiting verification — photos do not auto-prove unobservable actions.',
-    reviewer: isAiFuture ? 'ai_pending' : 'user_review',
+    reviewReason: aiFeedback
+      ? aiFeedback.feedback
+      : 'Original image discarded (zero permanent storage). Awaiting manual verification.',
+    reviewer: aiFeedback ? 'ai_pending' : 'user_review',
   };
 
   return {
     evidence,
     updatedCommitment: {
       ...commitment,
-      status: 'awaiting_verification',
+      status,
       evidenceIds: [evidence.id, ...commitment.evidenceIds],
       updatedAt: nowIso,
     },

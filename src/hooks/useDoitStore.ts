@@ -43,8 +43,8 @@ import {
   syncUpsertCommitments,
   syncUpsertEvidence,
   syncUpsertGoal,
-  uploadEvidenceBlob,
 } from '../lib/storage/firebaseAdapter';
+import { requestEphemeralImageVerification } from '../services/evidenceVerifier';
 import {
   getNotificationPermission,
   getPushSupportState,
@@ -194,7 +194,8 @@ export function useDoitStore() {
       if (snap.empty) return;
       const remoteEv = snap.docs.map((d) => ({
         ...(d.data() as EvidenceRecord),
-        mediaDataUrl: null,
+        imageDiscarded: true,
+        aiFeedback: (d.data() as EvidenceRecord).aiFeedback ?? null,
       }));
       commit((prev) => ({ ...prev, evidence: remoteEv }));
     });
@@ -619,7 +620,7 @@ export function useDoitStore() {
     async (
       commitmentId: string,
       type: Extract<EvidenceType, 'camera_photo' | 'uploaded_photo'>,
-      dataUrl: string,
+      imageBase64: string,
       note: string,
       meta: { name?: string; mimeType?: string; sizeBytes?: number } | null = null
     ) => {
@@ -627,23 +628,24 @@ export function useDoitStore() {
       const target = stateRef.current.commitments.find((x) => x.id === commitmentId);
       if (!target) return;
 
-      let storagePath: string | null = null;
-      if (authUser && isOnline) {
-        const tempId = `ev_${Math.random().toString(36).slice(2, 10)}`;
-        const uploadRes = await uploadEvidenceBlob(
-          authUser.uid,
-          tempId,
-          dataUrl,
-          meta?.mimeType ?? 'image/jpeg'
-        );
-        if (uploadRes.error) {
-          setError(`Cloud upload failed (saved locally): ${uploadRes.error}`);
-        } else {
-          storagePath = uploadRes.path;
+      let aiFeedback = null;
+      if (isOnline && authUser) {
+        const check = await requestEphemeralImageVerification({
+          goalId: target.goalId,
+          goalTitle: target.title,
+          verificationPrompt: target.verificationPrompt,
+          imageBase64,
+          mimeType: meta?.mimeType ?? 'image/jpeg',
+        });
+        if (check.result) {
+          aiFeedback = check.result;
+        } else if (check.error) {
+          setError(check.error);
         }
       }
 
-      const res = createMediaEvidence(target, type, dataUrl, storagePath, note, meta);
+      // Image bytes are discarded here — ONLY concise feedback & metadata are persisted!
+      const res = createMediaEvidence(target, type, note, aiFeedback, meta);
       commit((prev) => ({
         ...prev,
         evidence: [res.evidence, ...prev.evidence],
@@ -654,7 +656,11 @@ export function useDoitStore() {
         void syncUpsertEvidence(authUser.uid, res.evidence);
         void syncUpsertCommitments(authUser.uid, [res.updatedCommitment]);
       }
-      showToast('Evidence submitted — awaiting verification.');
+      showToast(
+        aiFeedback
+          ? `Image checked & discarded (${aiFeedback.outcome}) — review status saved.`
+          : 'Image discarded — awaiting manual verification.'
+      );
     },
     [commit, authUser, isOnline, showToast]
   );

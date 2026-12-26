@@ -5,7 +5,7 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == userId;
     }
 
-    // User profile & preferences
+    // User profile, preferences & persisted streak metadata
     match /users/{userId} {
       allow read, write: if isOwner(userId);
 
@@ -36,32 +36,33 @@ service cloud.firestore {
           ];
       }
 
-      // Evidence records (stored strictly separate from completion status)
+      // Evidence metadata ONLY: Base64 image data is strictly forbidden in Firestore!
       match /evidence/{evidenceId} {
         allow read, delete: if isOwner(userId);
         allow create: if isOwner(userId)
+          && !('mediaDataUrl' in request.resource.data)
           && request.resource.data.type in [
             'self_confirmation',
             'focus_timer',
             'camera_photo',
             'uploaded_photo'
           ];
-        allow update: if isOwner(userId);
+        allow update: if isOwner(userId)
+          && !('mediaDataUrl' in request.resource.data);
       }
 
-      // FCM device push tokens
+      // Optional FCM device push tokens
       match /fcmTokens/{tokenId} {
         allow read, write: if isOwner(userId);
       }
 
-      // Scheduled reminder jobs
+      // Optional scheduled reminder metadata
       match /reminderJobs/{jobId} {
         allow read, create, update, delete: if isOwner(userId);
       }
     }
 
-    // AI planner metadata logs: server-only writes via Admin SDK.
-    // Ordinary client requests cannot create, modify, or delete logs.
+    // AI planner & verification metadata logs: server-only writes via Admin SDK.
     match /aiPlannerLogs/{logId} {
       allow read: if request.auth != null && resource.data.userId == request.auth.uid;
       allow write: if false;

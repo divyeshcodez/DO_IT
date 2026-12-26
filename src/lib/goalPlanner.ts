@@ -54,7 +54,7 @@ export function defaultVerificationPrompt(
         ? 'Camera evidence (explicit consent): capture a single still photo of your workout setup or finished session. Camera never records continuously and shuts off immediately after capture.'
         : 'Camera evidence (explicit consent): capture a single still photo of your completed work or notes. Photos move to Awaiting verification — DOIT never claims AI verified unobservable actions.';
     case 'upload':
-      return 'Photo upload evidence: attach a screenshot or photo of completed work. Stored privately in Firebase Cloud Storage (when signed in) or locally offline.';
+      return 'Photo upload evidence: compressed and analyzed temporarily via serverless vision API, then discarded immediately. Zero permanent image storage — only the verification feedback is saved in Firestore.';
     case 'ai_future':
       return 'Future AI verification placeholder: Sarvam AI / vision verification is not connected yet. Proofs are queued for manual review.';
     case 'self':

@@ -4,16 +4,21 @@ import {
   setDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { ref, uploadBytes } from 'firebase/storage';
-import { getFirebaseDb, getFirebaseStorage, isFirebaseConfigured } from '../firebaseClient';
+import { getFirebaseDb, isFirebaseConfigured } from '../firebaseClient';
 import type { Commitment, EvidenceRecord, Goal, UserPreferences, UserProfile } from '../types';
+
+/**
+ * Firebase Spark Free-Tier Firestore Adapter
+ * - Persists user profile, preferences, streaks, goals, commitments, and evidence VERIFICATION RESULTS.
+ * - NEVER stores Base64 images or uses Firebase Cloud Storage (keeps project on Spark $0 plan).
+ */
 
 export function getFirebaseStatus() {
   return {
     configured: isFirebaseConfigured,
     reason: isFirebaseConfigured
-      ? 'Firebase client configured. Sign in to enable Firestore sync, Cloud Storage evidence uploads, FCM reminders, and Sarvam AI planning.'
-      : 'Add your Firebase web config variables (VITE_FIREBASE_*) to .env.local to enable Auth, Firestore sync, Cloud Storage, FCM, and Sarvam AI.',
+      ? 'Firebase Auth & Cloud Firestore active (Spark free tier — zero Cloud Storage). Images are verified ephemerally and discarded.'
+      : 'Add VITE_FIREBASE_* variables to .env.local to enable Auth & Firestore sync (no Cloud Storage required).',
   };
 }
 
@@ -71,40 +76,31 @@ export async function syncDeleteCommitment(userId: string, commitmentId: string)
 export async function syncUpsertEvidence(userId: string, ev: EvidenceRecord): Promise<void> {
   const db = getFirebaseDb();
   if (!db) return;
-  // Store lightweight metadata in Firestore (never multi-MB base64 blobs)
-  const { mediaDataUrl: _omitLocalPreview, ...remoteDoc } = ev;
-  await setDoc(doc(db, 'users', userId, 'evidence', ev.id), remoteDoc, { merge: true });
-}
-
-export async function uploadEvidenceBlob(
-  userId: string,
-  evidenceId: string,
-  dataUrl: string,
-  mimeType = 'image/jpeg'
-): Promise<{ path: string | null; error: string | null }> {
-  const storage = getFirebaseStorage();
-  if (!storage) return { path: null, error: null };
-
-  try {
-    const res = await fetch(dataUrl);
-    const blob = await res.blob();
-    const ext = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg';
-    const path = `evidence/${userId}/${evidenceId}.${ext}`;
-    const objectRef = ref(storage, path);
-    await uploadBytes(objectRef, blob, { contentType: mimeType });
-    return { path, error: null };
-  } catch (err) {
-    return {
-      path: null,
-      error: err instanceof Error ? err.message : 'Failed uploading evidence image to Cloud Storage.',
-    };
-  }
+  // Strictly metadata only — ZERO image bytes or Base64 data URLs ever written to Firestore!
+  const safeRecord = {
+    id: ev.id,
+    commitmentId: ev.commitmentId,
+    goalId: ev.goalId,
+    goalTitle: ev.goalTitle,
+    type: ev.type,
+    status: ev.status,
+    submittedAt: ev.submittedAt,
+    verifiedAt: ev.verifiedAt,
+    note: ev.note,
+    imageDiscarded: ev.imageDiscarded,
+    aiFeedback: ev.aiFeedback,
+    mediaMeta: ev.mediaMeta,
+    reviewReason: ev.reviewReason,
+    reviewer: ev.reviewer,
+  };
+  await setDoc(doc(db, 'users', userId, 'evidence', ev.id), safeRecord, { merge: true });
 }
 
 export async function syncProfileAndPreferences(
   userId: string,
   profile: UserProfile,
-  preferences: UserPreferences
+  preferences: UserPreferences,
+  streakDays?: number
 ): Promise<void> {
   const db = getFirebaseDb();
   if (!db) return;
@@ -113,6 +109,7 @@ export async function syncProfileAndPreferences(
     {
       profile,
       preferences,
+      ...(typeof streakDays === 'number' ? { streakDays } : {}),
       updatedAt: new Date().toISOString(),
     },
     { merge: true }

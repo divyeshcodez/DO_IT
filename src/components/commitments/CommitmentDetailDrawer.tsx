@@ -23,6 +23,11 @@ import {
   verificationLabel,
 } from '../../lib/accountabilityEngine';
 import { formatDurationMs, formatTime12h, getRemainingMs } from '../../lib/executionEngine';
+import {
+  compressDataUrl,
+  compressImageFile,
+  type CompressedEvidenceImage,
+} from '../../lib/imageCompression';
 import type {
   AccountabilityStatus,
   Commitment,
@@ -49,7 +54,7 @@ interface CommitmentDetailDrawerProps {
   onSubmitMedia: (
     commitmentId: string,
     type: Extract<EvidenceType, 'camera_photo' | 'uploaded_photo'>,
-    dataUrl: string,
+    imageBase64: string,
     note: string,
     meta: { name?: string; mimeType?: string; sizeBytes?: number } | null
   ) => Promise<void> | void;
@@ -58,8 +63,6 @@ interface CommitmentDetailDrawerProps {
   onReschedule: (commitmentId: string, newStartHHMM: string) => void;
   onDelete: (commitmentId: string) => void;
 }
-
-const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 
 const STATUS_BADGE: Record<AccountabilityStatus, string> = {
   pending: 'bg-white/[0.06] text-[#A1A1AA] border-white/[0.1]',
@@ -103,13 +106,9 @@ export function CommitmentDetailDrawer({
   const streamRef = useRef<MediaStream | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [capturedDataUrl, setCapturedDataUrl] = useState<string | null>(null);
-  const [uploadedDataUrl, setUploadedDataUrl] = useState<string | null>(null);
-  const [uploadedMeta, setUploadedMeta] = useState<{
-    name: string;
-    mimeType: string;
-    sizeBytes: number;
-  } | null>(null);
+  const [capturedImage, setCapturedImage] = useState<CompressedEvidenceImage | null>(null);
+  const [uploadedImage, setUploadedImage] = useState<CompressedEvidenceImage | null>(null);
+  const [uploadedName, setUploadedName] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   const stopCamera = () => {
@@ -150,41 +149,35 @@ export function CommitmentDetailDrawer({
     }
   }
 
-  function handleSnapshot() {
+  async function handleSnapshot() {
     const video = videoRef.current;
     if (!video) return;
     const canvas = document.createElement('canvas');
-    const maxW = 960;
-    const scale = video.videoWidth > maxW ? maxW / video.videoWidth : 1;
-    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    canvas.width = Math.max(1, video.videoWidth);
+    canvas.height = Math.max(1, video.videoHeight);
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    setCapturedDataUrl(canvas.toDataURL('image/jpeg', 0.78));
+    const raw = canvas.toDataURL('image/jpeg', 0.8);
     stopCamera();
+    try {
+      setCapturedImage(await compressDataUrl(raw));
+    } catch (err) {
+      setCameraError(err instanceof Error ? err.message : 'Failed to compress snapshot.');
+    }
   }
 
-  function handleFileUpload(e: ChangeEvent<HTMLInputElement>) {
+  async function handleFileUpload(e: ChangeEvent<HTMLInputElement>) {
     setUploadError(null);
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setUploadError('Please choose an image file (PNG, JPG, WebP).');
-      return;
+    try {
+      const compressed = await compressImageFile(file);
+      setUploadedImage(compressed);
+      setUploadedName(file.name);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Invalid image file.');
     }
-    if (file.size > MAX_IMAGE_BYTES) {
-      setUploadError('Image exceeds 3 MB limit. Choose a smaller photo.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setUploadedDataUrl(reader.result);
-        setUploadedMeta({ name: file.name, mimeType: file.type, sizeBytes: file.size });
-      }
-    };
-    reader.readAsDataURL(file);
   }
 
   const isThisTimerActive = execution.commitmentId === commitment.id;
@@ -378,11 +371,11 @@ export function CommitmentDetailDrawer({
                       {cameraError}
                     </p>
                   )}
-                  {!cameraActive && !capturedDataUrl && (
+                  {!cameraActive && !capturedImage && (
                     <div className="rounded-xl border border-dashed border-white/15 p-5 text-center space-y-3">
                       <Camera className="h-6 w-6 text-[#A1A1AA] mx-auto" />
                       <p className="text-xs text-[#A1A1AA]">
-                        Explicit consent required. Captures one still snapshot and turns the camera off immediately.
+                        Explicit consent required. Captures one compressed snapshot, checks it temporarily, and discards it immediately — never stored permanently.
                       </p>
                       <Button variant="primary" size="lg" className="w-full" onClick={handleEnableCamera}>
                         <Camera className="h-4 w-4" />
@@ -396,7 +389,7 @@ export function CommitmentDetailDrawer({
                         <video ref={videoRef} playsInline muted className="w-full max-h-72 object-cover" />
                       </div>
                       <div className="flex items-center gap-2">
-                        <Button variant="primary" size="lg" className="flex-1" onClick={handleSnapshot}>
+                        <Button variant="primary" size="lg" className="flex-1" onClick={() => void handleSnapshot()}>
                           Capture Photo
                         </Button>
                         <Button variant="ghost" size="lg" onClick={stopCamera}>
@@ -405,13 +398,16 @@ export function CommitmentDetailDrawer({
                       </div>
                     </div>
                   )}
-                  {capturedDataUrl && (
+                  {capturedImage && (
                     <div className="space-y-2.5">
                       <img
-                        src={capturedDataUrl}
-                        alt="Evidence snapshot"
+                        src={capturedImage.previewUrl}
+                        alt="Temporary snapshot preview"
                         className="w-full max-h-72 object-cover rounded-xl border border-white/10"
                       />
+                      <p className="text-[11px] text-[#71717A]">
+                        Compressed to {Math.round(capturedImage.sizeBytes / 1024)} KB · Discarded immediately after check.
+                      </p>
                       <textarea
                         value={note}
                         onChange={(e) => setNote(e.target.value)}
@@ -427,17 +423,18 @@ export function CommitmentDetailDrawer({
                           disabled={submitting}
                           onClick={async () => {
                             setSubmitting(true);
-                            await onSubmitMedia(commitment.id, 'camera_photo', capturedDataUrl, note, {
-                              mimeType: 'image/jpeg',
+                            await onSubmitMedia(commitment.id, 'camera_photo', capturedImage.base64Data, note, {
+                              mimeType: capturedImage.mimeType,
+                              sizeBytes: capturedImage.sizeBytes,
                             });
                             setSubmitting(false);
-                            setCapturedDataUrl(null);
+                            setCapturedImage(null);
                             setNote('');
                           }}
                         >
-                          {submitting ? 'Submitting…' : 'Submit for verification'}
+                          {submitting ? 'Checking & discarding…' : 'Verify & discard image'}
                         </Button>
-                        <Button variant="ghost" size="lg" onClick={() => setCapturedDataUrl(null)}>
+                        <Button variant="ghost" size="lg" onClick={() => setCapturedImage(null)}>
                           Retake
                         </Button>
                       </div>
@@ -460,20 +457,25 @@ export function CommitmentDetailDrawer({
                       {uploadError}
                     </p>
                   )}
-                  {!uploadedDataUrl ? (
+                  {!uploadedImage ? (
                     <label className="flex flex-col items-center justify-center rounded-xl border border-dashed border-white/15 p-6 text-center hover:border-[#C8FF3E]/40 transition-colors cursor-pointer">
                       <Upload className="h-6 w-6 text-[#A1A1AA] mb-2" />
                       <span className="text-xs font-medium text-[#F4F4F5]">Choose photo or screenshot</span>
-                      <span className="text-[11px] text-[#71717A] mt-1">PNG, JPG, WebP · Max 3 MB</span>
-                      <input type="file" accept="image/*" onChange={handleFileUpload} className="sr-only" />
+                      <span className="text-[11px] text-[#71717A] mt-1">
+                        JPG, PNG, WebP · Compressed &amp; discarded after verification (zero permanent storage)
+                      </span>
+                      <input type="file" accept="image/*" onChange={(e) => void handleFileUpload(e)} className="sr-only" />
                     </label>
                   ) : (
                     <div className="space-y-2.5">
                       <img
-                        src={uploadedDataUrl}
-                        alt="Uploaded proof"
+                        src={uploadedImage.previewUrl}
+                        alt="Temporary upload preview"
                         className="w-full max-h-72 object-cover rounded-xl border border-white/10"
                       />
+                      <p className="text-[11px] text-[#71717A]">
+                        Compressed to {Math.round(uploadedImage.sizeBytes / 1024)} KB · Never stored in Firestore or Cloud Storage.
+                      </p>
                       <textarea
                         value={note}
                         onChange={(e) => setNote(e.target.value)}
@@ -492,24 +494,28 @@ export function CommitmentDetailDrawer({
                             await onSubmitMedia(
                               commitment.id,
                               'uploaded_photo',
-                              uploadedDataUrl,
+                              uploadedImage.base64Data,
                               note,
-                              uploadedMeta
+                              {
+                                name: uploadedName ?? undefined,
+                                mimeType: uploadedImage.mimeType,
+                                sizeBytes: uploadedImage.sizeBytes,
+                              }
                             );
                             setSubmitting(false);
-                            setUploadedDataUrl(null);
-                            setUploadedMeta(null);
+                            setUploadedImage(null);
+                            setUploadedName(null);
                             setNote('');
                           }}
                         >
-                          {submitting ? 'Uploading…' : 'Submit evidence'}
+                          {submitting ? 'Checking & discarding…' : 'Verify & discard image'}
                         </Button>
                         <Button
                           variant="ghost"
                           size="lg"
                           onClick={() => {
-                            setUploadedDataUrl(null);
-                            setUploadedMeta(null);
+                            setUploadedImage(null);
+                            setUploadedName(null);
                           }}
                         >
                           Replace
@@ -541,12 +547,15 @@ export function CommitmentDetailDrawer({
                       {statusLabel(ev.status)}
                     </span>
                   </div>
-                  {ev.mediaDataUrl && (
-                    <img
-                      src={ev.mediaDataUrl}
-                      alt="Submitted evidence"
-                      className="w-full max-h-48 object-cover rounded-lg border border-white/[0.08]"
-                    />
+                  {(ev.type === 'camera_photo' || ev.type === 'uploaded_photo') && (
+                    <p className="text-[10px] uppercase tracking-wider text-[#71717A]">
+                      Original image discarded · metadata only
+                    </p>
+                  )}
+                  {ev.aiFeedback && (
+                    <p className="text-xs text-[#C8FF3E]/90">
+                      AI check ({ev.aiFeedback.outcome}): {ev.aiFeedback.feedback}
+                    </p>
                   )}
                   {ev.note && <p className="text-xs text-[#A1A1AA]">{ev.note}</p>}
                   {ev.reviewReason && <p className="text-[11px] text-[#71717A]">{ev.reviewReason}</p>}

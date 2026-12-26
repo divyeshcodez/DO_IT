@@ -113,6 +113,15 @@ export interface EvidenceMediaMeta {
   durationMs?: number;
 }
 
+export interface AiEvidenceFeedback {
+  outcome: 'supported' | 'inconclusive' | 'rejected';
+  confidence: number;
+  feedback: string;
+  provider: string;
+  checkedAt: string;
+  imageDiscarded: true;
+}
+
 export interface EvidenceRecord {
   id: string;
   commitmentId: string;
@@ -123,10 +132,10 @@ export interface EvidenceRecord {
   submittedAt: string;
   verifiedAt: string | null;
   note: string;
-  /** Local data URL preview (used offline or before cloud sync) */
-  mediaDataUrl: string | null;
-  /** Private Firebase Cloud Storage object path (when synced) */
-  storagePath: string | null;
+  /** Temporary indicator only — original images are NEVER saved to Firestore or Cloud Storage! */
+  imageDiscarded: boolean;
+  /** Optional structured feedback from ephemeral vision verification */
+  aiFeedback: AiEvidenceFeedback | null;
   mediaMeta: EvidenceMediaMeta | null;
   reviewReason: string | null;
   reviewer: 'self' | 'policy_timer' | 'user_review' | 'ai_pending';

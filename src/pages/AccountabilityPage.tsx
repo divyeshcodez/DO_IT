@@ -143,15 +143,19 @@ export function AccountabilityPage({
                 </span>
               </div>
 
-              {ev.mediaDataUrl && (
-                <img
-                  src={ev.mediaDataUrl}
-                  alt={`Evidence for ${ev.goalTitle}`}
-                  className="max-h-64 rounded-xl border border-white/[0.08] object-cover"
-                />
+              {(ev.type === 'camera_photo' || ev.type === 'uploaded_photo') && (
+                <p className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/[0.05] text-[#A1A1AA]">
+                  Original image discarded · metadata only
+                </p>
               )}
-              {ev.storagePath && !ev.mediaDataUrl && (
-                <p className="text-[11px] text-[#71717A]">Stored privately at {ev.storagePath}</p>
+              {ev.aiFeedback && (
+                <div className="rounded-xl bg-[#09090B]/70 border border-white/[0.07] px-3 py-2 text-xs space-y-0.5">
+                  <p className="text-[#F4F4F5] font-medium">
+                    Vision check: <span className="capitalize text-[#C8FF3E]">{ev.aiFeedback.outcome}</span>
+                    {ev.aiFeedback.confidence > 0 ? ` (${Math.round(ev.aiFeedback.confidence * 100)}%)` : ''}
+                  </p>
+                  <p className="text-[#A1A1AA]">{ev.aiFeedback.feedback}</p>
+                </div>
               )}
               {ev.note && <p className="text-xs text-[#A1A1AA]">{ev.note}</p>}
               {ev.reviewReason && <p className="text-[11px] text-[#71717A]">{ev.reviewReason}</p>}

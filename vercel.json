@@ -1,5 +1,18 @@
 {
-  "rewrites": [{ "source": "/((?!assets/|icon/|favicon.svg|sw.js|manifest.webmanifest|offline.html).*)", "destination": "/index.html" }],
+  "functions": {
+    "api/sarvam-plan.ts": {
+      "maxDuration": 30
+    },
+    "api/verify-evidence.ts": {
+      "maxDuration": 30
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/((?!api/|assets/|icon/|favicon.svg|sw.js|manifest.webmanifest|offline.html).*)",
+      "destination": "/index.html"
+    }
+  ],
   "headers": [
     {
       "source": "/sw.js",
